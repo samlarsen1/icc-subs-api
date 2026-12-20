@@ -21,6 +21,10 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: hashFiles('.nvmrc') != ''
+        with:
+          node-version-file: .nvmrc
       - name: Prepare toolchain
         run: if [ -x scripts/ci-prepare.sh ]; then scripts/ci-prepare.sh; fi
       - run: pip install pre-commit==4.0.1
