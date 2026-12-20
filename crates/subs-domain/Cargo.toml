@@ -1,0 +1,10 @@
+[package]
+name = "subs-domain"
+description = "Pure business rules for Subs: money and the ledger. No I/O, no Cloudflare types."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true

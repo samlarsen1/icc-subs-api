@@ -1,0 +1,17 @@
+[package]
+name = "subs-worker"
+description = "Cloudflare Worker for the Subs API: HTTP routing, auth, D1 and Stripe webhooks."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+subs-domain = { path = "../subs-domain" }
+worker = "0.9"
+
+[lints]
+workspace = true

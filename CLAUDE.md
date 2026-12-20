@@ -1,0 +1,25 @@
+# icc-subs-api
+
+Rust API for Subs on Cloudflare Workers. Plan and standards: `../icc-subs-hq/PLAN.md`.
+
+## Layout
+
+- `crates/subs-domain`: pure business rules (money, ledger). No I/O. Tested natively.
+- `crates/subs-worker`: the Worker. Routing, auth, D1, Stripe webhooks. Keep it thin.
+- `migrations/`: numbered, forward-only D1 migrations.
+
+## Commands
+
+- `cargo test --workspace`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo build -p subs-worker --target wasm32-unknown-unknown --release`
+
+## Rules
+
+- No `unwrap`, `expect`, `panic!` or `unsafe` outside tests (enforced by lints).
+- Money is `subs_domain::money::Pence`. Never floats.
+- New business rules go in `subs-domain` with tests first.
+- Every endpoint needs a test that a different user is refused.
+- Never call live Stripe, Auth0 or Play-Cricket from tests. Never read or write `.env`.
+- The API shape is defined in `icc-subs-contract/openapi.yaml`. Change it there first.
+- Public repo: no secrets, account IDs or real member data, including in tests.

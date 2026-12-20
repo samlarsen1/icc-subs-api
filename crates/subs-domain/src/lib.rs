@@ -1,0 +1,5 @@
+//! Pure business rules for Subs. Nothing here does I/O or knows about Cloudflare,
+//! so every rule can be tested natively and quickly.
+
+pub mod ledger;
+pub mod money;

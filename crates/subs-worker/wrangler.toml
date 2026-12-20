@@ -1,0 +1,17 @@
+name = "icc-subs-api"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-12-01"
+
+[build]
+command = "cargo install -q worker-build && worker-build --release"
+
+# D1 binding. The database_id is not secret but is environment-specific; it is filled in
+# from icc-subs-infra outputs at deploy time, not committed here.
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "icc-subs-staging"
+# database_id = "<from icc-subs-infra>"
+# migrations_dir = "../../migrations"
+
+# Secrets (set with `wrangler secret put`, never in this file):
+#   STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, AUTH0_DOMAIN, AUTH0_AUDIENCE, BOOTSTRAP_ADMIN_EMAILS
