@@ -21,7 +21,8 @@ CREATE TABLE person (
   id          TEXT PRIMARY KEY,
   first_name  TEXT NOT NULL,
   last_name   TEXT NOT NULL,
-  age_group   TEXT CHECK (age_group IN ('U9', 'U11', 'U13', 'U15', 'U17')),  -- null for adults
+  -- null for adults
+  age_group   TEXT CHECK (age_group IN ('U9', 'U10', 'U11', 'U12', 'U13', 'U14', 'U15', 'U16', 'U17')),
   account_id  TEXT REFERENCES account(id),  -- set when the person is the account holder
   created_at  TEXT NOT NULL
 );
