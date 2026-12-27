@@ -63,7 +63,7 @@ owed back.
 
 `.github/workflows/deploy.yml` updates the test site whenever `main` changes, or by hand from the
 Actions tab. It migrates the database, deploys, then checks the API answers. The app creates the
-hostname, so deploy `icc-subs-app` first.
+hostname, so on a new site deploy `icc-subs-app` first. After that, the app waits for the API.
 
 Settings go in this repo's `staging` environment on GitHub (**Settings > Environments**):
 

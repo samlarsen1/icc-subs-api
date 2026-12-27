@@ -29,7 +29,10 @@ describe('sign-in', () => {
   const api = withWorker();
 
   it('leaves only the health check open without a token', async () => {
-    assert.equal((await api.call('GET', '/health')).body, 'ok');
+    const health = await api.call('GET', '/health');
+    assert.equal(health.body, 'ok');
+    // The app's deploy reads this.
+    assert.match(health.headers.get('subs-contract-version'), /^\d+\.\d+\.\d+$/);
     for (const path of ['/me', '/events', '/anything', '']) {
       const refused = await api.call('GET', path);
       assert.equal(refused.status, 401, path);
