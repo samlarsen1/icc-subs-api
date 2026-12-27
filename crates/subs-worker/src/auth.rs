@@ -4,9 +4,10 @@ use std::collections::HashMap;
 
 use subs_domain::access_token::{bearer_token, Caller, Issuer, KeySet};
 use worker::{
-    console_error, CfProperties, Env, Fetch, Headers, Method, Request, RequestInit, Response,
-    Result,
+    console_error, CfProperties, Env, Fetch, Method, Request, RequestInit, Response, Result,
 };
+
+use crate::problem::problem;
 
 /// How long Cloudflare may reuse the provider's public keys, in seconds. Auth0 publishes a
 /// new key before it starts signing with it, so a short delay is harmless.
@@ -79,23 +80,9 @@ async fn fetch_keys(issuer: &Issuer) -> Result<Option<KeySet>> {
 }
 
 fn refuse() -> Result<Access> {
-    let response = problem(401, "Sign in to continue")?;
-    let headers = Headers::from_iter([
-        ("Content-Type", "application/problem+json"),
-        ("WWW-Authenticate", "Bearer"),
-    ]);
-    Ok(Access::Refused(response.with_headers(headers)))
+    problem(401, "Sign in to continue", None).map(Access::Refused)
 }
 
 fn unavailable() -> Result<Access> {
-    problem(503, "Sign-in is not available right now").map(Access::Refused)
-}
-
-/// An error in the contract's RFC 9457 `Problem` format.
-pub fn problem(status: u16, title: &str) -> Result<Response> {
-    let body = serde_json::json!({ "title": title, "status": status });
-    let headers = Headers::from_iter([("Content-Type", "application/problem+json")]);
-    Ok(Response::from_json(&body)?
-        .with_status(status)
-        .with_headers(headers))
+    problem(503, "Sign-in is not available right now", None).map(Access::Refused)
 }

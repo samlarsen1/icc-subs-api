@@ -1,5 +1,10 @@
 [advisories]
 yanked = "deny"
+ignore = [
+    # Unmaintained, not a vulnerability. Our own code does not use chrono: Cloudflare's `worker`
+    # crate does, and there is no version without it yet. Remove this when there is.
+    { id = "RUSTSEC-2026-0543", reason = "only used by the worker crate, no alternative yet" },
+]
 
 [bans]
 multiple-versions = "warn"
