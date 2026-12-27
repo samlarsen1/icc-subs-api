@@ -1,4 +1,4 @@
-//! Card payments through Stripe Checkout: what we send, and what we believe when it answers.
+//! Card and bank payments through Stripe Checkout: what we send, and what we believe when it answers.
 
 use serde::Deserialize;
 
@@ -6,9 +6,38 @@ use serde::Deserialize;
 /// the request, so this leaves a little over.
 pub const LIFETIME_SECONDS: i64 = 31 * 60;
 
-/// Stripe refuses card payments below this.
+/// Stripe refuses payments below this.
 const MIN_TOTAL_PENCE: i64 = 30;
 const MAX_PEOPLE: usize = 10;
+
+/// How to pay online. Each Stripe page offers one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Method {
+    /// Includes Apple Pay and Google Pay.
+    #[default]
+    Card,
+    /// Approved in the payer's banking app. The money can arrive later, or not at all.
+    Bank,
+}
+
+impl Method {
+    /// The contract's name for it, also used in the database.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Card => "card",
+            Self::Bank => "bank",
+        }
+    }
+
+    fn stripe_type(self) -> &'static str {
+        match self {
+            Self::Card => "card",
+            Self::Bank => "pay_by_bank",
+        }
+    }
+}
 
 /// The contract's `CheckoutRequest`, not checked yet.
 #[derive(Debug, Clone, Deserialize)]
@@ -16,6 +45,8 @@ const MAX_PEOPLE: usize = 10;
 pub struct CheckoutRequest {
     pub event_id: String,
     person_ids: Vec<String>,
+    #[serde(default)]
+    pub method: Method,
 }
 
 impl CheckoutRequest {
@@ -76,6 +107,7 @@ impl Mode {
 pub struct NewCheckout<'a> {
     pub id: &'a str,
     pub event_id: &'a str,
+    pub method: Method,
     pub title: &'a str,
     pub amount_pence: i64,
     pub people: usize,
@@ -89,13 +121,13 @@ impl NewCheckout<'_> {
     ///
     /// # Errors
     ///
-    /// Returns a message if Stripe cannot take this amount by card.
+    /// Returns a message if Stripe cannot take this amount.
     pub fn total_pence(&self) -> Result<i64, &'static str> {
         i64::try_from(self.people)
             .ok()
             .and_then(|people| self.amount_pence.checked_mul(people))
             .filter(|total| *total >= MIN_TOTAL_PENCE)
-            .ok_or("This amount is too small to pay by card.")
+            .ok_or("This amount is too small to pay online.")
     }
 
     /// The fields of Stripe's "create a Checkout Session" request.
@@ -104,9 +136,8 @@ impl NewCheckout<'_> {
         let app = self.app_url.trim_end_matches('/');
         vec![
             ("mode", "payment".into()),
-            // Card includes Apple Pay and Google Pay. Slower methods are left out, because the
-            // money can fail to arrive days later.
-            ("payment_method_types[0]", "card".into()),
+            // Renamed in Stripe's 2026-09-30 version: change it when changing the version.
+            ("payment_method_types[0]", self.method.stripe_type().into()),
             ("client_reference_id", self.id.into()),
             ("customer_email", self.payer_email.into()),
             ("expires_at", self.expires_at.to_string()),
@@ -160,6 +191,16 @@ pub enum News {
         session_id: String,
         total_pence: i64,
     },
+    /// The payer approved it, but the money has not arrived yet.
+    Processing {
+        checkout_id: String,
+        session_id: String,
+    },
+    /// The money did not arrive.
+    Failed {
+        checkout_id: String,
+        session_id: String,
+    },
     /// Nobody paid in time.
     Expired {
         checkout_id: String,
@@ -181,25 +222,43 @@ impl Webhook {
     ///
     /// Returns a message if it is about a checkout but is not what Stripe documents.
     pub fn news(self) -> Result<News, &'static str> {
-        let paid = match self.kind.as_str() {
-            "checkout.session.completed" => true,
-            "checkout.session.expired" => false,
-            _ => return Ok(News::Nothing),
-        };
+        let kind = self.kind.as_str();
+        if !matches!(
+            kind,
+            "checkout.session.completed"
+                | "checkout.session.async_payment_succeeded"
+                | "checkout.session.async_payment_failed"
+                | "checkout.session.expired"
+        ) {
+            return Ok(News::Nothing);
+        }
         let session: Session = serde_json::from_value(self.data.object)
             .map_err(|_| "a checkout session is not in the documented format")?;
         let Some(checkout_id) = session.client_reference_id else {
             return Ok(News::Nothing);
         };
         let session_id = session.id;
-        if !paid {
-            return Ok(News::Expired {
-                checkout_id,
-                session_id,
-            });
-        }
-        if session.payment_status != "paid" {
-            return Ok(News::Nothing);
+        match (kind, session.payment_status.as_str()) {
+            ("checkout.session.expired", _) => {
+                return Ok(News::Expired {
+                    checkout_id,
+                    session_id,
+                })
+            }
+            ("checkout.session.async_payment_failed", _) => {
+                return Ok(News::Failed {
+                    checkout_id,
+                    session_id,
+                })
+            }
+            (_, "paid") => {}
+            ("checkout.session.completed", "unpaid") => {
+                return Ok(News::Processing {
+                    checkout_id,
+                    session_id,
+                })
+            }
+            _ => return Ok(News::Nothing),
         }
         match (session.amount_total, session.currency.as_deref()) {
             (Some(total_pence), Some("gbp")) => Ok(News::Paid {
@@ -221,6 +280,7 @@ mod tests {
         NewCheckout {
             id: "c1",
             event_id: "e1",
+            method: Method::Card,
             title: "Example nets",
             amount_pence: 600,
             people: 2,
@@ -281,6 +341,65 @@ mod tests {
     }
 
     #[test]
+    fn offers_only_the_way_to_pay_that_was_chosen() {
+        for (chosen, method, stripe_type) in [
+            (json!({}), Method::Card, "card"),
+            (json!({ "method": "card" }), Method::Card, "card"),
+            (json!({ "method": "bank" }), Method::Bank, "pay_by_bank"),
+        ] {
+            let mut request = json!({ "eventId": "e1", "personIds": ["a"] });
+            for (name, value) in chosen.as_object().unwrap() {
+                request[name] = value.clone();
+            }
+            let request: CheckoutRequest = from_value(request).unwrap();
+            assert_eq!(request.method, method);
+            let checkout = NewCheckout {
+                method,
+                ..checkout()
+            };
+            let offered: Vec<String> = checkout
+                .fields()
+                .into_iter()
+                .filter(|(name, _)| name.starts_with("payment_method_types"))
+                .map(|(_, value)| value)
+                .collect();
+            assert_eq!(offered, [stripe_type]);
+        }
+        let cash = json!({ "eventId": "e1", "personIds": ["a"], "method": "cash" });
+        assert!(from_value::<CheckoutRequest>(cash).is_err());
+    }
+
+    #[test]
+    fn follows_a_bank_payment_until_the_money_arrives_or_fails() {
+        let unpaid = json!({ "payment_status": "unpaid" });
+        let (checkout_id, session_id) = ("c1".to_owned(), "cs_1".to_owned());
+        assert_eq!(
+            webhook("checkout.session.completed", &unpaid).news(),
+            Ok(News::Processing {
+                checkout_id: checkout_id.clone(),
+                session_id: session_id.clone()
+            })
+        );
+        assert_eq!(
+            webhook("checkout.session.async_payment_failed", &unpaid).news(),
+            Ok(News::Failed {
+                checkout_id: checkout_id.clone(),
+                session_id: session_id.clone()
+            })
+        );
+        let succeeded = "checkout.session.async_payment_succeeded";
+        assert_eq!(
+            webhook(succeeded, &json!({})).news(),
+            Ok(News::Paid {
+                checkout_id,
+                session_id,
+                total_pence: 1200
+            })
+        );
+        assert_eq!(webhook(succeeded, &unpaid).news(), Ok(News::Nothing));
+    }
+
+    #[test]
     fn refuses_amounts_stripe_cannot_take() {
         for amount_pence in [0, 14, i64::MAX] {
             let checkout = NewCheckout {
@@ -317,7 +436,10 @@ mod tests {
             })
         );
         for (kind, changes) in [
-            (completed, json!({ "payment_status": "unpaid" })),
+            (
+                completed,
+                json!({ "payment_status": "no_payment_required" }),
+            ),
             (completed, json!({ "client_reference_id": null })),
             ("payment_intent.succeeded", json!({})),
         ] {

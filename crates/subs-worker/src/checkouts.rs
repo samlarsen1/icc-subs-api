@@ -1,8 +1,10 @@
-//! Paying by card: starting a checkout, and recording the payment when Stripe confirms it.
+//! Paying online: starting a checkout, and recording the payment when Stripe confirms it.
 
 use serde::Deserialize;
 use serde_json::json;
-use subs_domain::checkout::{CheckoutRequest, NewCheckout, News, Webhook, LIFETIME_SECONDS};
+use subs_domain::checkout::{
+    CheckoutRequest, Method, NewCheckout, News, Webhook, LIFETIME_SECONDS,
+};
 use subs_domain::event::format_unix;
 use subs_domain::stripe_signature::verify;
 use worker::{
@@ -55,7 +57,7 @@ pub async fn start(mut req: Request, ctx: RouteContext<Signed>) -> Result<Respon
     }
 
     let (Some(stripe), Ok(app_url)) = (Stripe::new(&ctx.env), ctx.env.var("APP_URL")) else {
-        return unavailable();
+        return unavailable(request.method);
     };
     let app_url = app_url.to_string();
     // An earlier page for the same people must not be payable as well as this one.
@@ -68,6 +70,7 @@ pub async fn start(mut req: Request, ctx: RouteContext<Signed>) -> Result<Respon
     let checkout = NewCheckout {
         id: &id,
         event_id: &request.event_id,
+        method: request.method,
         title: &event.title,
         amount_pence: event.price_pence,
         people: people.len(),
@@ -90,7 +93,7 @@ pub async fn start(mut req: Request, ctx: RouteContext<Signed>) -> Result<Respon
     };
     let Some(created) = created else {
         set_expired(db, &id)?.run().await?;
-        return unavailable();
+        return unavailable(request.method);
     };
     bind(
         db,
@@ -104,10 +107,17 @@ pub async fn start(mut req: Request, ctx: RouteContext<Signed>) -> Result<Respon
 }
 
 pub const GOING_THROUGH: &str =
-    "A card payment is already going through. Wait a minute, then check again.";
+    "An online payment is already going through. Wait a few minutes, then check again.";
 
-fn unavailable() -> Result<Response> {
-    problem(503, "Card payments are not available right now", None)
+fn unavailable(method: Method) -> Result<Response> {
+    match method {
+        Method::Card => problem(503, "Card payments are not available right now", None),
+        Method::Bank => problem(
+            503,
+            "Paying by bank is not available right now",
+            Some("You can still pay by card."),
+        ),
+    }
 }
 
 /// How many of these people are the caller's children.
@@ -154,8 +164,8 @@ async fn save(
     let mut statements = vec![bind(
         db,
         "INSERT INTO checkout
-           (id, account_id, event_id, amount_pence, status, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, 'open', ?5, ?6)",
+           (id, account_id, event_id, amount_pence, status, created_at, expires_at, method)
+         VALUES (?1, ?2, ?3, ?4, 'open', ?5, ?6, ?7)",
         &[
             D1Type::Text(checkout.id),
             D1Type::Text(account_id),
@@ -163,6 +173,7 @@ async fn save(
             D1Type::Integer(amount),
             D1Type::Text(&now()?),
             D1Type::Text(&expires_at),
+            D1Type::Text(checkout.method.as_str()),
         ],
     )?];
     for person in people {
@@ -191,7 +202,8 @@ struct Open {
 }
 
 /// Closes any payment page still open for an event, for these people, or both. No people means
-/// everyone. False if one of them has just been paid, so its webhook is on the way.
+/// everyone. False if one of them has been paid, or approved with a bank, and we are waiting to
+/// hear that the money arrived.
 pub async fn close_open(
     db: &D1Database,
     env: &Env,
@@ -230,7 +242,9 @@ pub async fn close_open(
 #[derive(Deserialize)]
 struct Status {
     event_id: String,
+    method: String,
     status: String,
+    bank_state: Option<String>,
     expires_at: String,
     total_pence: i64,
 }
@@ -241,7 +255,7 @@ pub async fn status(_req: Request, ctx: RouteContext<Signed>) -> Result<Response
     };
     let checkout: Option<Status> = bind(
         &ctx.data.db,
-        "SELECT event_id, status, expires_at, amount_pence *
+        "SELECT event_id, method, status, bank_state, expires_at, amount_pence *
                 (SELECT count(*) FROM checkout_person WHERE checkout_id = checkout.id)
                 AS total_pence
          FROM checkout WHERE id = ?1 AND account_id = ?2",
@@ -252,11 +266,17 @@ pub async fn status(_req: Request, ctx: RouteContext<Signed>) -> Result<Response
     let Some(checkout) = checkout else {
         return not_found();
     };
-    let lapsed = checkout.status == "open" && checkout.expires_at < now()?;
+    let status = match (checkout.status.as_str(), checkout.bank_state.as_deref()) {
+        ("open", Some("processing")) => "processing",
+        ("expired", Some("failed")) => "failed",
+        ("open", _) if checkout.expires_at < now()? => "expired",
+        (status, _) => status,
+    };
     Response::from_json(&json!({
         "id": id,
         "eventId": checkout.event_id,
-        "status": if lapsed { "expired" } else { &checkout.status },
+        "method": checkout.method,
+        "status": status,
         "totalPence": checkout.total_pence,
     }))
 }
@@ -265,7 +285,7 @@ pub async fn status(_req: Request, ctx: RouteContext<Signed>) -> Result<Response
 pub async fn webhook(mut req: Request, env: Env) -> Result<Response> {
     let Ok(secret) = env.secret("STRIPE_WEBHOOK_SECRET") else {
         console_error!("STRIPE_WEBHOOK_SECRET is not set");
-        return unavailable();
+        return problem(503, "Webhooks are not available right now", None);
     };
     let signature = req.headers().get("Stripe-Signature")?.unwrap_or_default();
     let body = req.bytes().await?;
@@ -294,21 +314,44 @@ pub async fn webhook(mut req: Request, env: Env) -> Result<Response> {
         Ok(News::Expired {
             checkout_id,
             session_id,
+        }) => update_open(&db, &checkout_id, &session_id, "status = 'expired'").await?,
+        Ok(News::Processing {
+            checkout_id,
+            session_id,
+        }) => update_open(&db, &checkout_id, &session_id, "bank_state = 'processing'").await?,
+        Ok(News::Failed {
+            checkout_id,
+            session_id,
         }) => {
-            bind(
-                &db,
-                "UPDATE checkout SET status = 'expired'
-                 WHERE id = ?1 AND stripe_session_id = ?2 AND status = 'open'",
-                &[D1Type::Text(&checkout_id), D1Type::Text(&session_id)],
-            )?
-            .run()
-            .await?;
+            let failed = "status = 'expired', bank_state = 'failed'";
+            update_open(&db, &checkout_id, &session_id, failed).await?;
         }
         Ok(News::Nothing) => {}
         // Answering with an error makes Stripe try again, and shows it in the dashboard.
         Err(reason) => return Err(Error::RustError(reason.into())),
     }
     Response::empty()
+}
+
+/// Updates a checkout that is still open. News can arrive late or out of order, and must not
+/// undo a payment or a failure we already know about.
+async fn update_open(
+    db: &D1Database,
+    checkout_id: &str,
+    session_id: &str,
+    change: &'static str,
+) -> Result<()> {
+    bind(
+        db,
+        &format!(
+            "UPDATE checkout SET {change}
+             WHERE id = ?1 AND stripe_session_id = ?2 AND status = 'open'"
+        ),
+        &[D1Type::Text(checkout_id), D1Type::Text(session_id)],
+    )?
+    .run()
+    .await?;
+    Ok(())
 }
 
 fn received(db: &D1Database, event_id: &str, kind: &str) -> Result<D1PreparedStatement> {
@@ -328,6 +371,7 @@ fn received(db: &D1Database, event_id: &str, kind: &str) -> Result<D1PreparedSta
 struct Payee {
     person_id: String,
     event_id: String,
+    method: String,
     amount_pence: i32,
 }
 
@@ -342,7 +386,7 @@ async fn settle(
 ) -> Result<()> {
     let payees: Vec<Payee> = bind(
         db,
-        "SELECT person_id, event_id, amount_pence
+        "SELECT person_id, event_id, method, amount_pence
          FROM checkout JOIN checkout_person ON checkout_id = checkout.id
          WHERE checkout.id = ?1 AND stripe_session_id = ?2",
         &[D1Type::Text(checkout_id), D1Type::Text(session_id)],
@@ -389,7 +433,7 @@ async fn settle(
              VALUES (?1, ?2,
                (SELECT id FROM charge WHERE person_id = ?2 AND event_id = ?3
                 AND NOT EXISTS (SELECT 1 FROM payment WHERE charge_id = charge.id)),
-               ?4, 'card', ?5, ?6)
+               ?4, ?7, ?5, ?6)
              ON CONFLICT (stripe_session_id, person_id) DO NOTHING",
             &[
                 D1Type::Text(&new_id()?),
@@ -398,12 +442,13 @@ async fn settle(
                 D1Type::Integer(payee.amount_pence),
                 D1Type::Text(session_id),
                 D1Type::Text(&created_at),
+                D1Type::Text(&payee.method),
             ],
         )?);
     }
     statements.push(bind(
         db,
-        "UPDATE checkout SET status = 'paid' WHERE id = ?1",
+        "UPDATE checkout SET status = 'paid', bank_state = NULL WHERE id = ?1",
         &[D1Type::Text(checkout_id)],
     )?);
     db.batch(statements).await?;

@@ -92,6 +92,7 @@ impl Standing {
     fn into_json(self) -> Value {
         let status = match self.method.as_deref() {
             Some("card") => "paid_card",
+            Some("bank") => "paid_bank",
             Some(_) => "paid_cash",
             None => "unpaid",
         };

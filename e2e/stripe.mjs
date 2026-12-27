@@ -15,7 +15,7 @@ export const stripeSettings = {
 export function fakeStripe() {
   const sessions = new Map();
   const requests = [];
-  const stripe = { up: true, sessions, requests };
+  const stripe = { up: true, bankOn: true, sessions, requests };
 
   /** Answers a request to api.stripe.com. */
   stripe.answer = async (request) => {
@@ -29,6 +29,9 @@ export function fakeStripe() {
     const [, id, action] = pathname.match(/^\/v1\/checkout\/sessions(?:\/(\w+))?(?:\/(\w+))?$/);
     if (!id) {
       const fields = Object.fromEntries(new URLSearchParams(body));
+      if (fields['payment_method_types[0]'] === 'pay_by_bank' && !stripe.bankOn) {
+        return new Response('{}', { status: 400 });
+      }
       const session = { id: `cs_test_${sessions.size + 1}`, status: 'open', fields };
       session.url = `https://checkout.example.invalid/${session.id}`;
       sessions.set(session.id, session);
@@ -43,10 +46,10 @@ export function fakeStripe() {
   };
 
   /** The session as Stripe describes it in a webhook. */
-  stripe.describe = ({ id, status, fields }) => ({
+  stripe.describe = ({ id, status, fields, waiting }) => ({
     id,
     client_reference_id: fields.client_reference_id,
-    payment_status: status === 'complete' ? 'paid' : 'unpaid',
+    payment_status: status === 'complete' && !waiting ? 'paid' : 'unpaid',
     amount_total:
       Number(fields['line_items[0][quantity]']) *
       Number(fields['line_items[0][price_data][unit_amount]']),
