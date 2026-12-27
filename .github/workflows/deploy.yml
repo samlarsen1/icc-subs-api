@@ -1,0 +1,60 @@
+# Deploys the API to the test site when main changes. Settings are in the "staging" GitHub
+# environment; README.md lists them.
+name: deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+jobs:
+  staging:
+    name: deploy to staging
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: staging
+      url: https://${{ vars.SITE_HOST }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      SITE_HOST: ${{ vars.SITE_HOST }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run test:e2e
+      - name: Write the settings
+        env:
+          AUTH0_DOMAIN: ${{ secrets.AUTH0_DOMAIN }}
+          AUTH0_AUDIENCE: ${{ secrets.AUTH0_AUDIENCE }}
+          BOOTSTRAP_ADMIN_EMAILS: ${{ secrets.BOOTSTRAP_ADMIN_EMAILS }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+        run: node scripts/deploy-config.mjs staging "$RUNNER_TEMP/secrets.json"
+      - name: Migrate the database
+        working-directory: crates/subs-worker
+        run: npx wrangler d1 migrations apply DB --remote --config wrangler.deploy.json
+      - name: Deploy
+        working-directory: crates/subs-worker
+        run: npx wrangler deploy --config wrangler.deploy.json --secrets-file "$RUNNER_TEMP/secrets.json"
+      - name: Delete the settings
+        if: always()
+        run: rm -f "$RUNNER_TEMP/secrets.json"
+      - name: Check it answers
+        run: |
+          curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors "https://$SITE_HOST/api/health"
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' "https://$SITE_HOST/api/me")
+          if [ "$status" != 401 ]; then
+            echo "GET /api/me without signing in answered $status, not 401"
+            exit 1
+          fi

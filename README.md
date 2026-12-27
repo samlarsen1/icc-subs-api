@@ -5,7 +5,7 @@ Ickleford Cricket Club. The plan and standards are in
 [icc-subs-hq](https://github.com/samlarsen1/icc-subs-hq).
 
 Status: sign-in, accounts with roles, children, training sessions that admins manage, card
-payments through Stripe Checkout, and cash marked by coaches. Not deployed yet.
+payments through Stripe Checkout, and cash marked by coaches.
 
 ## Getting started
 
@@ -55,5 +55,27 @@ session's price each time someone pays, and Stripe's webhook records the payment
 
 If someone manages to pay twice, both payments are kept. The extra one has no `charge_id`, and is
 owed back.
+
+## Deploying
+
+`.github/workflows/deploy.yml` updates the test site whenever `main` changes, or by hand from the
+Actions tab. It migrates the database, deploys, then checks the API answers. The app creates the
+hostname, so deploy `icc-subs-app` first.
+
+Settings go in this repo's `staging` environment on GitHub (**Settings > Environments**):
+
+| Name | Kind | What it is |
+|---|---|---|
+| `SITE_HOST` | Variable | The site's hostname, without `https://`. |
+| `CLOUDFLARE_API_TOKEN` | Secret | Needs Workers Scripts and D1 edit, and Workers Routes edit and Zone read on the domain. |
+| `CLOUDFLARE_ACCOUNT_ID` | Secret | |
+| `AUTH0_DOMAIN`, `AUTH0_AUDIENCE` | Secret | As in `.env.example`. |
+| `BOOTSTRAP_ADMIN_EMAILS` | Secret | As in `.env.example`. |
+| `STRIPE_SECRET_KEY` | Secret | From a Stripe sandbox used only for the test site. |
+| `STRIPE_WEBHOOK_SECRET` | Secret | From a webhook in that sandbox, below. |
+
+In the test site's sandbox, add a webhook to `https://<SITE_HOST>/api/stripe/webhook` with the
+events `checkout.session.completed` and `checkout.session.expired`. Its signing secret is not the
+one `stripe listen` prints.
 
 See `CLAUDE.md` for layout and rules.

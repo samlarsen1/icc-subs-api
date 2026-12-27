@@ -5,3 +5,4 @@
 build/
 .wrangler/
 node_modules/
+wrangler.deploy.json
