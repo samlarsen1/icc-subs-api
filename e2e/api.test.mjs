@@ -28,7 +28,7 @@ const withWorker = (options) => {
 describe('sign-in', () => {
   const api = withWorker();
 
-  it('leaves only the health check open', async () => {
+  it('leaves only the health check open without a token', async () => {
     assert.equal((await api.call('GET', '/health')).body, 'ok');
     for (const path of ['/me', '/events', '/anything', '']) {
       const refused = await api.call('GET', path);
@@ -251,7 +251,7 @@ describe('children', () => {
     const at = '2026-01-01T00:00:00Z';
     await api.db.batch([
       api.db
-        .prepare("INSERT INTO payment VALUES ('pay1', ?, NULL, 600, 'card', 'session1', NULL, ?)")
+        .prepare("INSERT INTO payment SELECT 'pay1', ?, NULL, 600, 'cash', NULL, id, ? FROM account LIMIT 1")
         .bind(paid.id, at),
       api.db.prepare("INSERT INTO charge VALUES ('c1', ?, NULL, 600, ?)").bind(charged.id, at),
     ]);

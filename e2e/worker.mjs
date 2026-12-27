@@ -1,9 +1,11 @@
-// Runs the built Worker in Cloudflare's own runtime, on this machine, with an empty database
-// and an invented sign-in provider. Nothing here calls a live service.
+// Runs the built Worker in Cloudflare's own runtime, on this machine, with an empty database,
+// an invented sign-in provider and a stand-in for Stripe. Nothing here calls a live service.
 import { createSign, generateKeyPairSync } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { convertV4MiniflareOptions, Miniflare, Response } from 'miniflare';
+
+import { fakeStripe, stripeSettings as workingStripe } from './stripe.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const build = `${root}crates/subs-worker/build`;
@@ -43,9 +45,14 @@ export async function runSql(db, path) {
   }
 }
 
-export async function start({ settings = true, providerUp = true } = {}) {
+export async function start({
+  settings = true,
+  providerUp = true,
+  stripeSettings = workingStripe,
+} = {}) {
   if (!existsSync(`${build}/index.js`)) throw new Error('Run "npm run build" first.');
   const providerCalls = [];
+  const stripe = fakeStripe();
   const miniflare = new Miniflare(
     convertV4MiniflareOptions({
       modulesRoot: build,
@@ -60,9 +67,11 @@ export async function start({ settings = true, providerUp = true } = {}) {
             AUTH0_DOMAIN: DOMAIN,
             AUTH0_AUDIENCE: AUDIENCE,
             BOOTSTRAP_ADMIN_EMAILS: 'admin@example.invalid',
+            ...stripeSettings,
           }
         : {},
       outboundService: (request) => {
+        if (new URL(request.url).host === 'api.stripe.com') return stripe.answer(request);
         providerCalls.push(request.url);
         return providerUp ? Response.json(keySet) : new Response('down', { status: 500 });
       },
@@ -84,5 +93,7 @@ export async function start({ settings = true, providerUp = true } = {}) {
     const isJson = response.headers.get('content-type')?.includes('json');
     return { status: response.status, headers: response.headers, body: isJson ? JSON.parse(text) : text };
   };
-  return { call, db, providerCalls, stop: () => miniflare.dispose() };
+  const sendWebhook = ({ body, headers }) =>
+    miniflare.dispatchFetch('http://localhost/api/stripe/webhook', { method: 'POST', headers, body });
+  return { call, sendWebhook, stripe, db, providerCalls, stop: () => miniflare.dispose() };
 }

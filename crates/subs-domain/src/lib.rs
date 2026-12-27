@@ -3,6 +3,7 @@
 
 pub mod access_token;
 pub mod account;
+pub mod checkout;
 pub mod child;
 pub mod event;
 pub mod ledger;
