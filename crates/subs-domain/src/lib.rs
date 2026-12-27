@@ -2,6 +2,9 @@
 //! so every rule can be tested natively and quickly.
 
 pub mod access_token;
+pub mod account;
+pub mod child;
+pub mod event;
 pub mod ledger;
 pub mod money;
 pub mod stripe_signature;

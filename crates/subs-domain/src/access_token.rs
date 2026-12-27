@@ -9,6 +9,8 @@ use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
 
+use crate::account::Email;
+
 /// Allowance for clocks that disagree, in seconds.
 const LEEWAY_SECONDS: u64 = 30;
 
@@ -24,6 +26,10 @@ pub struct Issuer {
 pub struct Caller {
     /// The identity provider's id for this user, stored as `account.auth_subject`.
     pub subject: String,
+    /// Their email address, only if the provider has verified it.
+    pub verified_email: Option<Email>,
+    /// Their name, if the provider knows it.
+    pub name: Option<String>,
 }
 
 /// Why a request was not accepted as coming from a signed-in user.
@@ -52,6 +58,11 @@ pub struct KeySet(JwkSet);
 #[derive(Deserialize)]
 struct Claims {
     sub: String,
+    // Added by the Auth0 Action in `auth0/add-verified-email.js`.
+    #[serde(rename = "https://icc-subs/verified_email")]
+    verified_email: Option<String>,
+    #[serde(rename = "https://icc-subs/name")]
+    name: Option<String>,
 }
 
 impl Issuer {
@@ -116,6 +127,8 @@ impl Issuer {
         }
         Ok(Caller {
             subject: claims.sub,
+            verified_email: claims.verified_email.as_deref().and_then(Email::parse),
+            name: claims.name,
         })
     }
 }
@@ -216,7 +229,22 @@ mod tests {
     fn accepts_a_genuine_token() {
         let caller = check(&sign(&claims())).unwrap();
         assert_eq!(caller.subject, "auth0|invented");
+        assert_eq!(caller.verified_email, None);
         assert!(check(&sign(&with("aud", json!(AUDIENCE)))).is_ok());
+    }
+
+    #[test]
+    fn reads_only_the_email_our_auth0_action_verified() {
+        let token = sign(&with(
+            "https://icc-subs/verified_email",
+            json!("Priya@example.invalid"),
+        ));
+        assert_eq!(
+            check(&token).unwrap().verified_email,
+            Email::parse("priya@example.invalid")
+        );
+        let plain = sign(&with("email", json!("priya@example.invalid")));
+        assert_eq!(check(&plain).unwrap().verified_email, None);
     }
 
     #[test]

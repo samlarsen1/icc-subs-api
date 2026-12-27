@@ -1,0 +1,18 @@
+{
+  "name": "icc-subs-api",
+  "private": true,
+  "description": "Local development and end-to-end tests for the Subs API Worker",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "cargo install -q worker-build@^0.9 && cd crates/subs-worker && worker-build --release",
+    "db:migrate": "cd crates/subs-worker && wrangler d1 migrations apply DB --local",
+    "db:seed-example": "cd crates/subs-worker && wrangler d1 execute DB --local --file ../../seeds/example-draft-session.sql",
+    "dev": "cd crates/subs-worker && wrangler dev --port 8787 --env-file ../../.env",
+    "test:e2e": "node --test \"e2e/*.test.mjs\""
+  },
+  "devDependencies": {
+    "miniflare": "5.20261217.1",
+    "wrangler": "4.177.0"
+  }
+}

@@ -1,30 +1,74 @@
 //! The Subs API Worker. Keep this crate thin: routing, auth, storage and webhooks.
 //! Business rules live in `subs-domain` where they can be tested natively.
 
+mod accounts;
 mod auth;
+mod children;
+mod events;
+mod problem;
+mod store;
 
-use auth::{authenticate, problem, Access};
-use worker::{event, Context, Env, Request, Response, Result, Router};
+use accounts::Account;
+use auth::{authenticate, Access};
+use problem::{not_found, problem};
+use worker::{
+    console_error, event, Context, D1Database, Env, Request, Response, Result, RouteContext, Router,
+};
 
 /// Paths anyone may call. Everything else needs a valid access token, so a new route is
 /// private unless it is added here.
-const PUBLIC_PATHS: [&str; 1] = ["/health"];
+const PUBLIC_PATHS: [&str; 1] = ["/api/health"];
+
+/// What every signed-in route can use.
+pub struct Signed {
+    pub account: Account,
+    pub db: D1Database,
+}
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    match respond(req, env).await {
+        Ok(response) => Ok(response),
+        Err(error) => {
+            // The cause is for our logs only.
+            console_error!("request failed: {error}");
+            problem(500, "Something went wrong", None)
+        }
+    }
+}
+
+async fn respond(req: Request, env: Env) -> Result<Response> {
     if PUBLIC_PATHS.contains(&req.path().as_str()) {
         return Router::new()
-            .get("/health", |_, _| Response::ok("ok"))
+            .get("/api/health", |_, _| Response::ok("ok"))
             .run(req, env)
             .await;
     }
-    match authenticate(&req, &env).await? {
-        Access::Refused(response) => Ok(response),
-        Access::Allowed(caller) => {
-            Router::with_data(caller)
-                .or_else_any_method("/*path", |_, _| problem(404, "Not found"))
-                .run(req, env)
-                .await
-        }
-    }
+    let caller = match authenticate(&req, &env).await? {
+        Access::Refused(response) => return Ok(response),
+        Access::Allowed(caller) => caller,
+    };
+    let db = env.d1("DB")?;
+    let Some(account) = accounts::resolve(&caller, &db, &env).await? else {
+        return problem(
+            403,
+            "Your email address is not verified",
+            Some("Sign in with an email code, or verify your address with your sign-in provider."),
+        );
+    };
+    Router::with_data(Signed { account, db })
+        .get("/api/me", |_, ctx: RouteContext<Signed>| {
+            Response::from_json(&ctx.data.account)
+        })
+        .get_async("/api/children", children::list)
+        .post_async("/api/children", children::add)
+        .put_async("/api/children/:id", children::update)
+        .delete_async("/api/children/:id", children::delete)
+        .get_async("/api/events", events::list)
+        .post_async("/api/events", events::create)
+        .put_async("/api/events/:id", events::update)
+        .delete_async("/api/events/:id", events::delete)
+        .or_else_any_method("/*path", |_, _| not_found())
+        .run(req, env)
+        .await
 }
