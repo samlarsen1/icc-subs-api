@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use subs_domain::child::{ChildDetails, ChildRequest};
 use worker::{D1Type, Request, Response, Result, RouteContext};
 
+use crate::checkouts::{close_open, GOING_THROUGH};
 use crate::problem::{conflict, invalid, not_found};
 use crate::store::{audit, bind, new_id, now};
 use crate::Signed;
@@ -102,12 +103,16 @@ pub async fn delete(_req: Request, ctx: RouteContext<Signed>) -> Result<Response
         return conflict("This child has payments or charges, so they cannot be deleted.");
     }
     let Signed { account, db } = &ctx.data;
+    if !close_open(db, &ctx.env, None, &[&child.id]).await? {
+        return conflict(GOING_THROUGH);
+    }
     // If a payment arrives in between, the database's foreign keys refuse the whole batch.
     let id = [D1Type::Text(&child.id)];
+    let checkouts = bind(db, "DELETE FROM checkout_person WHERE person_id = ?1", &id)?;
     let guardians = bind(db, "DELETE FROM guardianship WHERE person_id = ?1", &id)?;
     let person = bind(db, "DELETE FROM person WHERE id = ?1", &id)?;
     let entry = audit(db, &account.id, "child.delete", &child.id, None)?;
-    db.batch(vec![guardians, person, entry]).await?;
+    db.batch(vec![checkouts, guardians, person, entry]).await?;
     Ok(Response::empty()?.with_status(204))
 }
 

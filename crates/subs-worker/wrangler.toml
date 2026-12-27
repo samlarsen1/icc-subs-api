@@ -13,5 +13,12 @@ database_name = "icc-subs-local"
 database_id = "local"
 migrations_dir = "../../migrations"
 
+# For local development. Deployment sets its own.
+[vars]
+# Where the app is, for coming back from Stripe.
+APP_URL = "http://localhost:8081"
+# "live" takes real money. Anything else only accepts Stripe's test keys.
+STRIPE_MODE = "test"
+
 # Secrets (set with `wrangler secret put`, never in this file):
 #   STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, AUTH0_DOMAIN, AUTH0_AUDIENCE, BOOTSTRAP_ADMIN_EMAILS

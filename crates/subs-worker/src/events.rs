@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use subs_domain::event::{EventDetails, EventRequest, Status};
 use worker::{D1Database, D1Type, Request, Response, Result, RouteContext};
 
+use crate::checkouts::{close_open, GOING_THROUGH};
 use crate::problem::{conflict, forbidden, invalid, not_found};
 use crate::store::{audit, bind, new_id, now, optional};
 use crate::Signed;
@@ -101,6 +102,9 @@ pub async fn update(mut req: Request, ctx: RouteContext<Signed>) -> Result<Respo
     if details.status == Status::Draft && event.charged != 0 {
         return conflict("Someone has been charged for this session, so it must stay published.");
     }
+    if details.status == Status::Draft && !close_open(db, &ctx.env, Some(&event.id), &[]).await? {
+        return conflict(GOING_THROUGH);
+    }
     let change = bind(
         db,
         "UPDATE event SET kind = ?2, title = ?3, starts_at = ?4, ends_at = ?5, venue = ?6,
@@ -134,12 +138,19 @@ pub async fn delete(_req: Request, ctx: RouteContext<Signed>) -> Result<Response
     if event.charged != 0 {
         return conflict("Someone has been charged for this session, so it cannot be deleted.");
     }
+    if !close_open(db, &ctx.env, Some(&event.id), &[]).await? {
+        return conflict(GOING_THROUGH);
+    }
     // If a charge arrives in between, the database's foreign key refuses the whole batch.
-    let delete = bind(
+    let id = [D1Type::Text(&event.id)];
+    let people = bind(
         db,
-        "DELETE FROM event WHERE id = ?1",
-        &[D1Type::Text(&event.id)],
+        "DELETE FROM checkout_person
+         WHERE checkout_id IN (SELECT id FROM checkout WHERE event_id = ?1)",
+        &id,
     )?;
+    let checkouts = bind(db, "DELETE FROM checkout WHERE event_id = ?1", &id)?;
+    let delete = bind(db, "DELETE FROM event WHERE id = ?1", &id)?;
     let entry = audit(
         db,
         &account.id,
@@ -147,7 +158,7 @@ pub async fn delete(_req: Request, ctx: RouteContext<Signed>) -> Result<Response
         &event.id,
         Some(&event.title),
     )?;
-    db.batch(vec![delete, entry]).await?;
+    db.batch(vec![people, checkouts, delete, entry]).await?;
     Ok(Response::empty()?.with_status(204))
 }
 

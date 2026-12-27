@@ -14,11 +14,19 @@ pub struct Account {
     pub id: String,
     pub display_name: String,
     pub roles: Vec<Role>,
+    /// For Stripe's receipt. Not part of the contract.
+    #[serde(skip)]
+    pub email: String,
 }
 
 impl Account {
     pub fn is_admin(&self) -> bool {
         self.roles.contains(&Role::Admin)
+    }
+
+    /// Coaches, treasurers and admins see who has paid, and mark cash.
+    pub fn sees_payments(&self) -> bool {
+        !self.roles.is_empty()
     }
 }
 
@@ -26,6 +34,7 @@ impl Account {
 struct Row {
     id: String,
     display_name: String,
+    email: String,
     roles: Option<String>,
 }
 
@@ -56,7 +65,7 @@ pub async fn resolve(caller: &Caller, db: &D1Database, env: &Env) -> Result<Opti
 async fn find(db: &D1Database, subject: &str) -> Result<Option<Account>> {
     let row: Option<Row> = bind(
         db,
-        "SELECT account.id, account.display_name,
+        "SELECT account.id, account.display_name, account.email,
                 (SELECT group_concat(role) FROM account_role WHERE account_id = account.id) AS roles
          FROM login JOIN account ON account.id = login.account_id
          WHERE login.auth_subject = ?1",
@@ -67,6 +76,7 @@ async fn find(db: &D1Database, subject: &str) -> Result<Option<Account>> {
     Ok(row.map(|row| Account {
         id: row.id,
         display_name: row.display_name,
+        email: row.email,
         roles: row
             .roles
             .iter()

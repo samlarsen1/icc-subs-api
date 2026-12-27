@@ -22,10 +22,16 @@ pub fn new_id() -> Result<String> {
 
 /// The time now, as the database stores it.
 pub fn now() -> Result<String> {
-    i64::try_from(Date::now().as_millis() / 1000)
-        .ok()
-        .and_then(format_unix)
-        .ok_or_else(|| Error::RustError("the clock is out of range".into()))
+    format_unix(now_unix()?).ok_or_else(clock_error)
+}
+
+/// The time now, in seconds since 1970.
+pub fn now_unix() -> Result<i64> {
+    i64::try_from(Date::now().as_millis() / 1000).map_err(|_| clock_error())
+}
+
+fn clock_error() -> Error {
+    Error::RustError("the clock is out of range".into())
 }
 
 /// An audit log entry. Run it in the same batch as the change it describes.

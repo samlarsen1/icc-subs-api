@@ -3,10 +3,13 @@
 
 mod accounts;
 mod auth;
+mod checkouts;
 mod children;
 mod events;
+mod payments;
 mod problem;
 mod store;
+mod stripe;
 
 use accounts::Account;
 use auth::{authenticate, Access};
@@ -17,7 +20,7 @@ use worker::{
 
 /// Paths anyone may call. Everything else needs a valid access token, so a new route is
 /// private unless it is added here.
-const PUBLIC_PATHS: [&str; 1] = ["/api/health"];
+const PUBLIC_PATHS: [&str; 2] = ["/api/health", "/api/stripe/webhook"];
 
 /// What every signed-in route can use.
 pub struct Signed {
@@ -41,6 +44,9 @@ async fn respond(req: Request, env: Env) -> Result<Response> {
     if PUBLIC_PATHS.contains(&req.path().as_str()) {
         return Router::new()
             .get("/api/health", |_, _| Response::ok("ok"))
+            .post_async("/api/stripe/webhook", |req, ctx| {
+                checkouts::webhook(req, ctx.env)
+            })
             .run(req, env)
             .await;
     }
@@ -68,6 +74,11 @@ async fn respond(req: Request, env: Env) -> Result<Response> {
         .post_async("/api/events", events::create)
         .put_async("/api/events/:id", events::update)
         .delete_async("/api/events/:id", events::delete)
+        .get_async("/api/events/:id/payments", payments::for_event)
+        .post_async("/api/events/:id/cash-payments", payments::mark_cash)
+        .post_async("/api/checkout", checkouts::start)
+        .get_async("/api/checkouts/:id", checkouts::status)
+        .get_async("/api/payments", payments::mine)
         .or_else_any_method("/*path", |_, _| not_found())
         .run(req, env)
         .await
