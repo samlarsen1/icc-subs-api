@@ -6,13 +6,14 @@ mod auth;
 mod checkouts;
 mod children;
 mod events;
+mod members;
 mod payments;
 mod problem;
 mod store;
 mod stripe;
 
-use accounts::Account;
-use auth::{authenticate, Access};
+use accounts::{Access, Account};
+use auth::{authenticate, Access as SignIn};
 use problem::{not_found, problem};
 use worker::{
     console_error, event, Context, D1Database, Env, Request, Response, Result, RouteContext, Router,
@@ -22,9 +23,13 @@ use worker::{
 /// private unless it is added here.
 const PUBLIC_PATHS: [&str; 2] = ["/api/health", "/api/stripe/webhook"];
 
+/// All that someone still waiting to be let in may call. Any other route is closed to them, so a
+/// new one is too unless it is added here.
+const WAITING_PATHS: [&str; 2] = ["/api/me", "/api/me/club-code"];
+
 /// The version of `icc-subs-contract` this API meets. The app's deploy waits for the version it
 /// needs, so change this along with the code that meets it.
-const CONTRACT_VERSION: &str = "0.5.1";
+const CONTRACT_VERSION: &str = "0.6.0";
 
 /// What every signed-in route can use.
 pub struct Signed {
@@ -61,8 +66,8 @@ async fn respond(req: Request, env: Env) -> Result<Response> {
             .await;
     }
     let caller = match authenticate(&req, &env).await? {
-        Access::Refused(response) => return Ok(response),
-        Access::Allowed(caller) => caller,
+        SignIn::Refused(response) => return Ok(response),
+        SignIn::Allowed(caller) => caller,
     };
     let db = env.d1("DB")?;
     let Some(account) = accounts::resolve(&caller, &db, &env).await? else {
@@ -72,10 +77,23 @@ async fn respond(req: Request, env: Env) -> Result<Response> {
             Some("Sign in with an email code, or verify your address with your sign-in provider."),
         );
     };
+    if account.access == Access::Waiting && !WAITING_PATHS.contains(&req.path().as_str()) {
+        return problem(
+            403,
+            "Your account is waiting for approval",
+            Some("Enter the club code, or ask a coach or admin to approve you."),
+        );
+    }
     Router::with_data(Signed { account, db })
         .get("/api/me", |_, ctx: RouteContext<Signed>| {
             Response::from_json(&ctx.data.account)
         })
+        .post_async("/api/me/club-code", members::join)
+        .get_async("/api/waiting-accounts", members::waiting)
+        .put_async("/api/accounts/:id/approval", members::approve)
+        .get_async("/api/club-code", members::code)
+        .post_async("/api/club-code", members::new_code)
+        .delete_async("/api/club-code", members::cancel_code)
         .get_async("/api/children", children::list)
         .post_async("/api/children", children::add)
         .put_async("/api/children/:id", children::update)

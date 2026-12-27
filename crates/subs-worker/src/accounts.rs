@@ -7,6 +7,15 @@ use worker::{D1Database, D1Type, Env, Result};
 
 use crate::store::{audit, bind, new_id, now};
 
+/// Whether someone may use Subs yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    /// Signed in, but needs the club code or someone's approval.
+    Waiting,
+    Approved,
+}
+
 /// The contract's `Account`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,6 +23,7 @@ pub struct Account {
     pub id: String,
     pub display_name: String,
     pub roles: Vec<Role>,
+    pub access: Access,
     /// For Stripe's receipt. Not part of the contract.
     #[serde(skip)]
     pub email: String,
@@ -36,6 +46,7 @@ struct Row {
     display_name: String,
     email: String,
     roles: Option<String>,
+    approved_at: Option<String>,
 }
 
 /// The caller's account, created on first use. Returns `None` if there is no account yet and
@@ -59,6 +70,10 @@ pub async fn resolve(caller: &Caller, db: &D1Database, env: &Env) -> Result<Opti
         make_admin(db, &account.id).await?;
         account.roles.push(Role::Admin);
     }
+    // Whoever gave them a role has vouched for them.
+    if !account.roles.is_empty() {
+        account.access = Access::Approved;
+    }
     Ok(Some(account))
 }
 
@@ -66,6 +81,7 @@ async fn find(db: &D1Database, subject: &str) -> Result<Option<Account>> {
     let row: Option<Row> = bind(
         db,
         "SELECT account.id, account.display_name, account.email,
+                account.approved_at,
                 (SELECT group_concat(role) FROM account_role WHERE account_id = account.id) AS roles
          FROM login JOIN account ON account.id = login.account_id
          WHERE login.auth_subject = ?1",
@@ -77,6 +93,10 @@ async fn find(db: &D1Database, subject: &str) -> Result<Option<Account>> {
         id: row.id,
         display_name: row.display_name,
         email: row.email,
+        access: match row.approved_at {
+            Some(_) => Access::Approved,
+            None => Access::Waiting,
+        },
         roles: row
             .roles
             .iter()

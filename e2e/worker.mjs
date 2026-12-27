@@ -49,6 +49,8 @@ export async function start({
   settings = true,
   providerUp = true,
   stripeSettings = workingStripe,
+  // Most tests are not about joining. The others pass false, and get the real thing.
+  approveEveryone = true,
 } = {}) {
   if (!existsSync(`${build}/index.js`)) throw new Error('Run "npm run build" first.');
   const providerCalls = [];
@@ -80,6 +82,15 @@ export async function start({
   const db = await miniflare.getD1Database('DB');
   for (const file of readdirSync(`${root}migrations`).sort()) {
     await runSql(db, `migrations/${file}`);
+  }
+
+  if (approveEveryone) {
+    await db
+      .prepare(
+        `CREATE TRIGGER approve_everyone AFTER INSERT ON account
+         BEGIN UPDATE account SET approved_at = created_at WHERE id = NEW.id; END`,
+      )
+      .run();
   }
 
   const call = async (method, path, { as, bearer, body } = {}) => {

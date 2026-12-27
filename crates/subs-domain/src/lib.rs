@@ -5,6 +5,7 @@ pub mod access_token;
 pub mod account;
 pub mod checkout;
 pub mod child;
+pub mod club_code;
 pub mod event;
 pub mod ledger;
 pub mod money;

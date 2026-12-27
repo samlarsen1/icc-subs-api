@@ -16,6 +16,14 @@ pub fn problem(status: u16, title: &str, detail: Option<&str>) -> Result<Respons
         .with_headers(headers))
 }
 
+/// A refusal that says how many seconds to wait before trying again.
+pub fn wait(status: u16, title: &str, seconds: i64) -> Result<Response> {
+    let response = problem(status, title, None)?;
+    let headers = response.headers().clone();
+    headers.set("Retry-After", &seconds.to_string())?;
+    Ok(response.with_headers(headers))
+}
+
 pub fn invalid(detail: &str) -> Result<Response> {
     problem(400, "The request was not valid", Some(detail))
 }
