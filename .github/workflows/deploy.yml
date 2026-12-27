@@ -52,7 +52,16 @@ jobs:
         run: rm -f "$RUNNER_TEMP/secrets.json"
       - name: Check it answers
         run: |
-          curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors "https://$SITE_HOST/api/health"
+          expected=$(sed -n 's/^const CONTRACT_VERSION: &str = "\(.*\)";$/\1/p' crates/subs-worker/src/lib.rs)
+          for _ in $(seq 12); do
+            live=$(curl --fail --silent --max-time 8 --output /dev/null --write-out '%header{subs-contract-version}' "https://$SITE_HOST/api/health" || true)
+            if [ -n "$expected" ] && [ "$live" = "$expected" ]; then break; fi
+            sleep 5
+          done
+          if [ -z "$expected" ] || [ "$live" != "$expected" ]; then
+            echo "The live API has contract '$live', not '$expected'"
+            exit 1
+          fi
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' "https://$SITE_HOST/api/me")
           if [ "$status" != 401 ]; then
             echo "GET /api/me without signing in answered $status, not 401"

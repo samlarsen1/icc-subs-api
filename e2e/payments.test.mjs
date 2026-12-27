@@ -32,8 +32,10 @@ function withPayments(options) {
         body: { firstName, lastName: 'Shah', ageGroup: 'U11' },
       })
     ).body;
-  api.checkout = (eventId, personIds, as = parent) =>
-    api.call('POST', '/checkout', { as, body: { eventId, personIds } });
+  api.checkout = (eventId, personIds, as = parent, method = undefined) =>
+    api.call('POST', '/checkout', { as, body: { eventId, personIds, method } });
+  api.checkoutStatus = async (id) =>
+    (await api.call('GET', `/checkouts/${id}`, { as: parent })).body.status;
   api.stripeSession = (id) =>
     [...api.stripe.sessions.values()].find((item) => item.fields.client_reference_id === id);
   /** What Stripe does when someone pays on its page. */
@@ -41,6 +43,13 @@ function withPayments(options) {
     const session = api.stripeSession(id);
     session.status = 'complete';
     return webhook(COMPLETED, api.stripe.describe(session));
+  };
+  /** What Stripe says about a bank payment, from the payer's approval onwards. */
+  api.bankNews = (id, kind) => {
+    const session = api.stripeSession(id);
+    session.status = 'complete';
+    session.waiting = kind !== 'async_payment_succeeded';
+    return webhook(`checkout.session.${kind}`, api.stripe.describe(session));
   };
   api.history = async (as = parent) => (await api.call('GET', '/payments', { as })).body;
   api.paidList = async (eventId) =>
@@ -62,7 +71,13 @@ describe('paying by card', () => {
     assert.equal(url, api.stripeSession(id).url);
 
     const status = async () => (await api.call('GET', `/checkouts/${id}`, { as: parent })).body;
-    assert.deepEqual(await status(), { id, eventId: event.id, status: 'open', totalPence: 1200 });
+    assert.deepEqual(await status(), {
+      id,
+      eventId: event.id,
+      method: 'card',
+      status: 'open',
+      totalPence: 1200,
+    });
     assert.deepEqual(await api.history(), []);
 
     assert.equal((await api.sendWebhook(api.pay(id))).status, 200);
@@ -203,6 +218,107 @@ describe('paying by card', () => {
     assert.equal((await api.checkout(event.id, [child.id])).status, 503);
     api.stripe.up = true;
     assert.equal((await api.checkout(event.id, [child.id])).status, 201);
+  });
+});
+
+describe('paying by bank', () => {
+  const api = withPayments();
+  const begin = async () => {
+    const event = await api.addEvent();
+    const child = await api.addChild('Arjun');
+    const { status, body } = await api.checkout(event.id, [child.id], parent, 'bank');
+    assert.equal(status, 201);
+    return { event, child, id: body.id };
+  };
+  const send = async (news) => assert.equal((await api.sendWebhook(news)).status, 200);
+  const paymentsFor = async (child) =>
+    (await api.history()).filter((payment) => payment.person.id === child.id);
+
+  it('opens a page for bank payments only, at the same price as a card', async () => {
+    const { event, child, id } = await begin();
+    const types = ({ fields }) =>
+      Object.entries(fields).filter(([name]) => name.startsWith('payment_method_types'));
+    const bank = api.stripeSession(id);
+    assert.deepEqual(types(bank), [['payment_method_types[0]', 'pay_by_bank']]);
+    const card = api.stripeSession((await api.checkout(event.id, [child.id])).body.id);
+    assert.deepEqual(types(card), [['payment_method_types[0]', 'card']]);
+    const price = 'line_items[0][price_data][unit_amount]';
+    assert.equal(bank.fields[price], card.fields[price]);
+    // Changing to card closed the bank page.
+    assert.equal(bank.status, 'expired');
+    assert.equal(await api.checkoutStatus(id), 'expired');
+  });
+
+  it('waits for the money, and lets nobody pay again meanwhile', async () => {
+    const { event, child, id } = await begin();
+    await send(api.bankNews(id, 'completed'));
+    assert.equal(await api.checkoutStatus(id), 'processing');
+    // Still waiting after the page would have expired.
+    await api.db
+      .prepare("UPDATE checkout SET expires_at = '2020-01-01T00:00:00Z' WHERE id = ?")
+      .bind(id)
+      .run();
+    assert.equal(await api.checkoutStatus(id), 'processing');
+    assert.deepEqual(await paymentsFor(child), []);
+    for (const method of ['card', 'bank']) {
+      assert.equal((await api.checkout(event.id, [child.id], parent, method)).status, 409);
+    }
+    const cash = { as: admin, body: { personId: child.id } };
+    assert.equal((await api.call('POST', `/events/${event.id}/cash-payments`, cash)).status, 409);
+    assert.equal((await api.call('DELETE', `/children/${child.id}`, { as: parent })).status, 409);
+
+    await send(api.bankNews(id, 'async_payment_succeeded'));
+    assert.equal(await api.checkoutStatus(id), 'paid');
+    const [payment, ...others] = await paymentsFor(child);
+    assert.equal(others.length, 0);
+    assert.equal(payment.method, 'bank');
+    assert.equal(payment.amountPence, 600);
+    const row = (await api.paidList(event.id)).find((item) => item.person.id === child.id);
+    assert.equal(row.status, 'paid_bank');
+  });
+
+  it('records it at once if the bank is quick', async () => {
+    const { child, id } = await begin();
+    await send(api.pay(id));
+    assert.equal(await api.checkoutStatus(id), 'paid');
+    assert.equal((await paymentsFor(child))[0].method, 'bank');
+  });
+
+  it('says when it failed, and lets them pay another way', async () => {
+    const { event, child, id } = await begin();
+    await send(api.bankNews(id, 'completed'));
+    await send(api.bankNews(id, 'async_payment_failed'));
+    assert.equal(await api.checkoutStatus(id), 'failed');
+    assert.deepEqual(await paymentsFor(child), []);
+    const card = await api.checkout(event.id, [child.id]);
+    assert.equal(card.status, 201);
+    await send(api.pay(card.body.id));
+    assert.equal((await paymentsFor(child))[0].method, 'card');
+  });
+
+  it('is not confused by news in the wrong order, or repeated', async () => {
+    const paid = await begin();
+    await send(api.bankNews(paid.id, 'async_payment_succeeded'));
+    await send(api.bankNews(paid.id, 'async_payment_succeeded'));
+    await send(api.bankNews(paid.id, 'completed'));
+    assert.equal(await api.checkoutStatus(paid.id), 'paid');
+    assert.equal((await paymentsFor(paid.child)).length, 1);
+    const failed = await begin();
+    await send(api.bankNews(failed.id, 'async_payment_failed'));
+    await send(api.bankNews(failed.id, 'completed'));
+    assert.equal(await api.checkoutStatus(failed.id), 'failed');
+  });
+
+  it('suggests a card when Stripe cannot offer it, and refuses other ways to pay', async () => {
+    const event = await api.addEvent();
+    const child = await api.addChild('Arjun');
+    api.stripe.bankOn = false;
+    const refused = await api.checkout(event.id, [child.id], parent, 'bank');
+    api.stripe.bankOn = true;
+    assert.equal(refused.status, 503);
+    assert.match(refused.body.detail, /card/);
+    assert.equal((await api.checkout(event.id, [child.id], parent, 'cash')).status, 400);
+    assert.equal((await api.checkout(event.id, [child.id], stranger, 'bank')).status, 403);
   });
 });
 

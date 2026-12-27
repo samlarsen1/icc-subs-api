@@ -5,7 +5,7 @@ Ickleford Cricket Club. The plan and standards are in
 [icc-subs-hq](https://github.com/samlarsen1/icc-subs-hq).
 
 Status: sign-in, accounts with roles, children, training sessions that admins manage, card
-payments through Stripe Checkout, and cash marked by coaches.
+and bank payments through Stripe Checkout, and cash marked by coaches.
 
 ## Getting started
 
@@ -32,7 +32,7 @@ With `EXPO_PUBLIC_API_URL=/api` in `icc-subs-app/.env`, `npm run web` there uses
 `npm run db:seed-example` adds one invented draft session to edit or delete in the app. It
 belongs to the first admin, so sign in to the app as an admin first.
 
-## Card payments on your machine
+## Online payments on your machine
 
 Nothing needs setting up in Stripe for each session. The API creates a payment page from the
 session's price each time someone pays, and Stripe's webhook records the payment.
@@ -45,13 +45,16 @@ session's price each time someone pays, and Stripe's webhook records the payment
 3. Stripe cannot reach your machine, so leave this running to pass its webhooks on:
 
    ```sh
-   stripe listen --events checkout.session.completed,checkout.session.expired \
+   stripe listen --events checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed \
      --forward-to localhost:8787/api/stripe/webhook
    ```
 
 4. Copy the `whsec_...` it prints into your `.env` as `STRIPE_WEBHOOK_SECRET`, then run
    `npm run db:migrate` and `npm run dev`.
 5. Pay in the app with card `4242 4242 4242 4242`, any future date and any CVC.
+
+To pay by bank, also turn on Pay by Bank in the sandbox's payment method settings. The bank can
+confirm after the payer is back in the app, so the payment shows as processing until then.
 
 If someone manages to pay twice, both payments are kept. The extra one has no `charge_id`, and is
 owed back.
@@ -60,7 +63,7 @@ owed back.
 
 `.github/workflows/deploy.yml` updates the test site whenever `main` changes, or by hand from the
 Actions tab. It migrates the database, deploys, then checks the API answers. The app creates the
-hostname, so deploy `icc-subs-app` first.
+hostname, so on a new site deploy `icc-subs-app` first. After that, the app waits for the API.
 
 Settings go in this repo's `staging` environment on GitHub (**Settings > Environments**):
 
@@ -75,7 +78,8 @@ Settings go in this repo's `staging` environment on GitHub (**Settings > Environ
 | `STRIPE_WEBHOOK_SECRET` | Secret | From a webhook in that sandbox, below. |
 
 In the test site's sandbox, add a webhook to `https://<SITE_HOST>/api/stripe/webhook` with the
-events `checkout.session.completed` and `checkout.session.expired`. Its signing secret is not the
+events `checkout.session.completed`, `checkout.session.expired`,
+`checkout.session.async_payment_succeeded` and `checkout.session.async_payment_failed`. Its signing secret is not the
 one `stripe listen` prints.
 
 See `CLAUDE.md` for layout and rules.

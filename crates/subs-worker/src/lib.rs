@@ -22,6 +22,10 @@ use worker::{
 /// private unless it is added here.
 const PUBLIC_PATHS: [&str; 2] = ["/api/health", "/api/stripe/webhook"];
 
+/// The version of `icc-subs-contract` this API meets. The app's deploy waits for the version it
+/// needs, so change this along with the code that meets it.
+const CONTRACT_VERSION: &str = "0.5.1";
+
 /// What every signed-in route can use.
 pub struct Signed {
     pub account: Account,
@@ -43,7 +47,13 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 async fn respond(req: Request, env: Env) -> Result<Response> {
     if PUBLIC_PATHS.contains(&req.path().as_str()) {
         return Router::new()
-            .get("/api/health", |_, _| Response::ok("ok"))
+            .get("/api/health", |_, _| {
+                let mut response = Response::ok("ok")?;
+                let headers = response.headers_mut();
+                headers.set("Subs-Contract-Version", CONTRACT_VERSION)?;
+                headers.set("Cache-Control", "no-store")?;
+                Ok(response)
+            })
             .post_async("/api/stripe/webhook", |req, ctx| {
                 checkouts::webhook(req, ctx.env)
             })
