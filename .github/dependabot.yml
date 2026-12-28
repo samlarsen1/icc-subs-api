@@ -1,0 +1,45 @@
+# Managed in icc-subs-hq/guardrails/dependabot. Edit there, then run scripts/sync-guardrails.sh.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    # A bad release is usually found and withdrawn within days. Security updates do not wait.
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      routine:
+        applies-to: version-updates
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    # A bad release is usually found and withdrawn within days. Security updates do not wait.
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      routine:
+        applies-to: version-updates
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # A bad release is usually found and withdrawn within days. Security updates do not wait.
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      routine:
+        applies-to: version-updates
+        update-types: [minor, patch]
