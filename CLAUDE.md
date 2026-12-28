@@ -9,6 +9,7 @@ Rust API for Subs on Cloudflare Workers. Plan and standards: `../icc-subs-hq/PLA
 - `migrations/`: numbered, forward-only D1 migrations.
 - `seeds/`: invented example data, for an admin to delete in the app.
 - `e2e/`: tests of the built Worker in Cloudflare's local runtime.
+- `scripts/backup.mjs`: the nightly database backup. `BACKUPS.md` explains it and how to restore.
 - `auth0/`: the Action that adds the verified email to access tokens.
 
 ## Commands
