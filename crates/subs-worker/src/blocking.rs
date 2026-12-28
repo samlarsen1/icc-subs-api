@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use subs_domain::account::Role;
-use worker::{console_error, D1Type, Request, Response, Result, RouteContext};
+use worker::{console_error, D1Database, D1Type, Request, Response, Result, RouteContext};
 
 use crate::checkouts::close_for_account;
 use crate::problem::{conflict, forbidden, not_found};
@@ -141,18 +141,23 @@ pub async fn unblock(_req: Request, ctx: RouteContext<Signed>) -> Result<Respons
     Ok(Response::empty()?.with_status(204))
 }
 
-/// The answer when nothing changed: fine if the account is already as asked.
-async fn already(ctx: &RouteContext<Signed>, id: &str, blocked: bool) -> Result<Response> {
-    let state: Option<u32> = bind(
-        &ctx.data.db,
+/// Whether an account is blocked. `None` if there is no such account.
+pub async fn is_blocked(db: &D1Database, id: &str) -> Result<Option<bool>> {
+    let blocked: Option<u32> = bind(
+        db,
         "SELECT blocked_at IS NOT NULL AS blocked FROM account WHERE id = ?1",
         &[D1Type::Text(id)],
     )?
     .first(Some("blocked"))
     .await?;
-    match state {
+    Ok(blocked.map(|blocked| blocked == 1))
+}
+
+/// The answer when nothing changed: fine if the account is already as asked.
+async fn already(ctx: &RouteContext<Signed>, id: &str, blocked: bool) -> Result<Response> {
+    match is_blocked(&ctx.data.db, id).await? {
         None => not_found(),
-        Some(state) if (state == 1) == blocked => Ok(Response::empty()?.with_status(204)),
+        Some(state) if state == blocked => Ok(Response::empty()?.with_status(204)),
         Some(_) => forbidden(),
     }
 }

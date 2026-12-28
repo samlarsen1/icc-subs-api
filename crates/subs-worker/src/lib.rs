@@ -10,6 +10,7 @@ mod events;
 mod members;
 mod payments;
 mod problem;
+mod roles;
 mod store;
 mod stripe;
 
@@ -30,7 +31,7 @@ const WAITING_PATHS: [&str; 2] = ["/api/me", "/api/me/club-code"];
 
 /// The version of `icc-subs-contract` this API meets. The app's deploy waits for the version it
 /// needs, so change this along with the code that meets it.
-const CONTRACT_VERSION: &str = "0.7.0";
+const CONTRACT_VERSION: &str = "0.8.0";
 
 /// What every signed-in route can use.
 pub struct Signed {
@@ -103,6 +104,8 @@ async fn respond(req: Request, env: Env) -> Result<Response> {
         .get_async("/api/accounts", blocking::list)
         .put_async("/api/accounts/:id/block", blocking::block)
         .delete_async("/api/accounts/:id/block", blocking::unblock)
+        .put_async("/api/accounts/:id/roles/:role", roles::give)
+        .delete_async("/api/accounts/:id/roles/:role", roles::remove)
         .get_async("/api/club-code", members::code)
         .post_async("/api/club-code", members::new_code)
         .delete_async("/api/club-code", members::cancel_code)
