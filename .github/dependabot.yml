@@ -12,6 +12,10 @@ updates:
       prefix: chore
       include: scope
     groups:
+      # These two only work together.
+      hashing:
+        applies-to: version-updates
+        patterns: [hmac, sha2]
       routine:
         applies-to: version-updates
         update-types: [minor, patch]
@@ -39,7 +43,8 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    # All together, major versions too: the same few actions are used in every repo.
     groups:
-      routine:
+      actions:
         applies-to: version-updates
-        update-types: [minor, patch]
+        patterns: ["*"]

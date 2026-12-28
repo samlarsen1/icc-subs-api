@@ -1,17 +1,24 @@
 # Managed in icc-subs-hq/guardrails. Edit there, then run scripts/sync-guardrails.sh.
 # Labels each pull request with its category. It never runs anything from the pull request.
+#
+# It starts with the guardrails workflow, not with the pull request, so that this file always comes
+# from main and can write a label on Dependabot's pull requests. One from a fork gets no label.
 name: category
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_run:
+    workflows: [guardrails]
+    types: [requested]
 permissions: {}
 concurrency:
-  group: category-${{ github.event.pull_request.number }}
+  group: category-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: true
 jobs:
   category:
     name: category
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0]
     permissions:
       contents: read
       pull-requests: write
     uses: samlarsen1/icc-subs-hq/.github/workflows/factory-category.yml@main
+    with:
+      pull_request: ${{ github.event.workflow_run.pull_requests[0].number }}
