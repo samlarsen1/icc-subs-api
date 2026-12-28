@@ -4,7 +4,7 @@
 //! `Stripe-Signature: t=<unix seconds>,v1=<hex>[,v1=<hex>...]`. There can be several `v1`
 //! values while a signing secret is being rotated.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 /// How far the signed timestamp may be from now, in seconds. Limits replayed webhooks.
