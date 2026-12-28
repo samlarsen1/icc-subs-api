@@ -76,7 +76,12 @@ describe('GET /me', () => {
     const replies = await Promise.all([1, 2, 3].map(() => api.call('GET', '/me', { as: parent })));
     for (const { status, body } of replies) {
       assert.equal(status, 200);
-      assert.deepEqual(body, { id: replies[0].body.id, displayName: 'Priya Shah', roles: [] });
+      assert.deepEqual(body, {
+        id: replies[0].body.id,
+        displayName: 'Priya Shah',
+        roles: [],
+        access: 'approved',
+      });
     }
     assert.equal(await api.db.prepare('SELECT count(*) AS n FROM account').first('n'), 1);
   });
