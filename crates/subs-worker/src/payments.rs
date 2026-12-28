@@ -104,7 +104,8 @@ impl Standing {
     }
 }
 
-/// Everyone who belongs on an event's list, and how they paid. `?1` is the event.
+/// Everyone who belongs on an event's list, and how they paid. `?1` is the event. Children whose
+/// every parent is blocked are left off, unless they have paid.
 const STANDING: &str = "SELECT person.id, first_name, last_name, age_group, payment.method,
         recorder.display_name AS recorded_by
      FROM event
@@ -114,7 +115,10 @@ const STANDING: &str = "SELECT person.id, first_name, last_name, age_group, paym
      LEFT JOIN account AS recorder ON recorder.id = payment.recorded_by
      WHERE event.id = ?1
        AND (payment.id IS NOT NULL
-            OR (event.kind = 'junior_training' AND person.age_group IS NOT NULL))";
+            OR (event.kind = 'junior_training' AND person.age_group IS NOT NULL
+                AND person.id NOT IN (
+                  SELECT person_id FROM guardianship JOIN account ON account.id = account_id
+                  GROUP BY person_id HAVING count(*) = count(blocked_at))))";
 
 pub async fn for_event(_req: Request, ctx: RouteContext<Signed>) -> Result<Response> {
     if !ctx.data.account.sees_payments() {

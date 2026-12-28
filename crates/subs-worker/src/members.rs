@@ -129,7 +129,7 @@ pub async fn waiting(_req: Request, ctx: RouteContext<Signed>) -> Result<Respons
         .db
         .prepare(
             "SELECT id, display_name, email, created_at FROM account
-             WHERE approved_at IS NULL
+             WHERE approved_at IS NULL AND blocked_at IS NULL
                AND NOT EXISTS (SELECT 1 FROM account_role WHERE account_id = account.id)
              ORDER BY created_at, id",
         )
@@ -151,7 +151,7 @@ pub async fn approve(_req: Request, ctx: RouteContext<Signed>) -> Result<Respons
         db,
         "UPDATE account SET approved_at = ?2, approved_by = ?3,
                             code_failures = 0, code_wait_until = NULL
-         WHERE id = ?1 AND approved_at IS NULL RETURNING id",
+         WHERE id = ?1 AND approved_at IS NULL AND blocked_at IS NULL RETURNING id",
         &[
             D1Type::Text(id),
             D1Type::Text(&now()?),
@@ -166,10 +166,10 @@ pub async fn approve(_req: Request, ctx: RouteContext<Signed>) -> Result<Respons
             .await?;
         return Ok(Response::empty()?.with_status(204));
     }
-    // Two people approving at once is fine. An account that does not exist is not.
+    // Two people approving at once is fine. Letting in someone an admin has blocked is not.
     let exists: Option<String> = bind(
         db,
-        "SELECT id FROM account WHERE id = ?1",
+        "SELECT id FROM account WHERE id = ?1 AND blocked_at IS NULL",
         &[D1Type::Text(id)],
     )?
     .first(Some("id"))

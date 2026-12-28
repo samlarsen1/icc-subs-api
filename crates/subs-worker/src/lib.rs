@@ -3,6 +3,7 @@
 
 mod accounts;
 mod auth;
+mod blocking;
 mod checkouts;
 mod children;
 mod events;
@@ -29,7 +30,7 @@ const WAITING_PATHS: [&str; 2] = ["/api/me", "/api/me/club-code"];
 
 /// The version of `icc-subs-contract` this API meets. The app's deploy waits for the version it
 /// needs, so change this along with the code that meets it.
-const CONTRACT_VERSION: &str = "0.6.0";
+const CONTRACT_VERSION: &str = "0.7.0";
 
 /// What every signed-in route can use.
 pub struct Signed {
@@ -77,6 +78,14 @@ async fn respond(req: Request, env: Env) -> Result<Response> {
             Some("Sign in with an email code, or verify your address with your sign-in provider."),
         );
     };
+    // Checked on every request, because a sign-in lasts for a while after someone is blocked.
+    if account.access == Access::Blocked {
+        return problem(
+            403,
+            "Your account is blocked",
+            Some("If you think this is a mistake, ask one of the club's admins."),
+        );
+    }
     if account.access == Access::Waiting && !WAITING_PATHS.contains(&req.path().as_str()) {
         return problem(
             403,
@@ -91,6 +100,9 @@ async fn respond(req: Request, env: Env) -> Result<Response> {
         .post_async("/api/me/club-code", members::join)
         .get_async("/api/waiting-accounts", members::waiting)
         .put_async("/api/accounts/:id/approval", members::approve)
+        .get_async("/api/accounts", blocking::list)
+        .put_async("/api/accounts/:id/block", blocking::block)
+        .delete_async("/api/accounts/:id/block", blocking::unblock)
         .get_async("/api/club-code", members::code)
         .post_async("/api/club-code", members::new_code)
         .delete_async("/api/club-code", members::cancel_code)

@@ -225,17 +225,41 @@ pub async fn close_open(
     }
     let open: Vec<Open> = bind(db, &sql, &values)?.all().await?.results()?;
     for checkout in open {
-        // Without a session id, nobody was ever sent to the page.
-        if let Some(session_id) = &checkout.stripe_session_id {
-            let Some(stripe) = Stripe::new(env) else {
-                return Ok(false);
-            };
-            if !stripe.close(session_id).await? {
-                return Ok(false);
-            }
+        if !close(db, env, &checkout).await? {
+            return Ok(false);
         }
-        set_expired(db, &checkout.id)?.run().await?;
     }
+    Ok(true)
+}
+
+/// Closes every payment page an account has open. One that has been paid is left to finish.
+pub async fn close_for_account(db: &D1Database, env: &Env, account_id: &str) -> Result<()> {
+    let open: Vec<Open> = bind(
+        db,
+        "SELECT id, stripe_session_id FROM checkout WHERE status = 'open' AND account_id = ?1",
+        &[D1Type::Text(account_id)],
+    )?
+    .all()
+    .await?
+    .results()?;
+    for checkout in open {
+        close(db, env, &checkout).await?;
+    }
+    Ok(())
+}
+
+/// False if it has been paid, or cannot be closed.
+async fn close(db: &D1Database, env: &Env, checkout: &Open) -> Result<bool> {
+    // Without a session id, nobody was ever sent to the page.
+    if let Some(session_id) = &checkout.stripe_session_id {
+        let Some(stripe) = Stripe::new(env) else {
+            return Ok(false);
+        };
+        if !stripe.close(session_id).await? {
+            return Ok(false);
+        }
+    }
+    set_expired(db, &checkout.id)?.run().await?;
     Ok(true)
 }
 

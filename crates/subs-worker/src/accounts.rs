@@ -14,6 +14,8 @@ pub enum Access {
     /// Signed in, but needs the club code or someone's approval.
     Waiting,
     Approved,
+    /// Refused everything, so the contract's `Account` never says this.
+    Blocked,
 }
 
 /// The contract's `Account`.
@@ -47,6 +49,7 @@ struct Row {
     email: String,
     roles: Option<String>,
     approved_at: Option<String>,
+    blocked_at: Option<String>,
 }
 
 /// The caller's account, created on first use. Returns `None` if there is no account yet and
@@ -66,6 +69,10 @@ pub async fn resolve(caller: &Caller, db: &D1Database, env: &Env) -> Result<Opti
         }
     };
 
+    // Neither a role nor being a first admin gets round a block.
+    if account.access == Access::Blocked {
+        return Ok(Some(account));
+    }
     if !account.is_admin() && is_first_admin(caller, env) {
         make_admin(db, &account.id).await?;
         account.roles.push(Role::Admin);
@@ -81,7 +88,7 @@ async fn find(db: &D1Database, subject: &str) -> Result<Option<Account>> {
     let row: Option<Row> = bind(
         db,
         "SELECT account.id, account.display_name, account.email,
-                account.approved_at,
+                account.approved_at, account.blocked_at,
                 (SELECT group_concat(role) FROM account_role WHERE account_id = account.id) AS roles
          FROM login JOIN account ON account.id = login.account_id
          WHERE login.auth_subject = ?1",
@@ -93,16 +100,12 @@ async fn find(db: &D1Database, subject: &str) -> Result<Option<Account>> {
         id: row.id,
         display_name: row.display_name,
         email: row.email,
-        access: match row.approved_at {
-            Some(_) => Access::Approved,
-            None => Access::Waiting,
+        access: match (row.blocked_at, row.approved_at) {
+            (Some(_), _) => Access::Blocked,
+            (None, Some(_)) => Access::Approved,
+            (None, None) => Access::Waiting,
         },
-        roles: row
-            .roles
-            .iter()
-            .flat_map(|roles| roles.split(','))
-            .filter_map(Role::parse)
-            .collect(),
+        roles: Role::parse_list(row.roles.as_deref()),
     }))
 }
 

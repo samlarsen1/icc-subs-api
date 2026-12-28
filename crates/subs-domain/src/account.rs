@@ -25,6 +25,15 @@ impl Role {
             _ => None,
         }
     }
+
+    /// Reads roles as the database lists them, separated by commas.
+    #[must_use]
+    pub fn parse_list(text: Option<&str>) -> Vec<Self> {
+        text.iter()
+            .flat_map(|roles| roles.split(','))
+            .filter_map(Self::parse)
+            .collect()
+    }
 }
 
 /// An email address the identity provider has verified, in lower case.
@@ -73,6 +82,15 @@ pub fn display_name(name: Option<&str>, email: &Email) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_list_of_roles() {
+        assert_eq!(Role::parse_list(None), []);
+        assert_eq!(
+            Role::parse_list(Some("coach,unknown,admin")),
+            [Role::Coach, Role::Admin]
+        );
+    }
 
     fn email(text: &str) -> Email {
         Email::parse(text).unwrap()
