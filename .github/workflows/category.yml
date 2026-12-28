@@ -1,0 +1,17 @@
+# Managed in icc-subs-hq/guardrails. Edit there, then run scripts/sync-guardrails.sh.
+# Labels each pull request with its category. It never runs anything from the pull request.
+name: category
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+permissions: {}
+concurrency:
+  group: category-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  category:
+    name: category
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: samlarsen1/icc-subs-hq/.github/workflows/factory-category.yml@main
