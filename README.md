@@ -76,10 +76,13 @@ Settings go in this repo's `staging` environment on GitHub (**Settings > Environ
 | `BOOTSTRAP_ADMIN_EMAILS` | Secret | As in `.env.example`. |
 | `STRIPE_SECRET_KEY` | Secret | From a Stripe sandbox used only for the test site. |
 | `STRIPE_WEBHOOK_SECRET` | Secret | From a webhook in that sandbox, below. |
+| `BACKUP_BUCKET`, `GOOGLE_WORKLOAD_IDENTITY_PROVIDER` | Secret | For the nightly backup. See `BACKUPS.md`. |
 
 In the test site's sandbox, add a webhook to `https://<SITE_HOST>/api/stripe/webhook` with the
 events `checkout.session.completed`, `checkout.session.expired`,
 `checkout.session.async_payment_succeeded` and `checkout.session.async_payment_failed`. Its signing secret is not the
 one `stripe listen` prints.
+
+The database is copied every night. `BACKUPS.md` says where, and how to restore it.
 
 See `CLAUDE.md` for layout and rules.
